@@ -69,6 +69,30 @@ def num_to_col(n):
         string_col = chr(65 + remainder) + string_col
     return string_col
 
+# --- [신규] 주문자명/주문자연락처 전용 입력 파싱 함수 ---
+def parse_orderer_input(val_str):
+    """
+    입력 예시:
+    - 'J' -> {'col': 9, 'fallback': ''} (기존처럼 열만 지정)
+    - '봉우리' -> {'col': None, 'fallback': '봉우리'} (고정값만 지정)
+    - 'J / 봉우리' 또는 'J, 봉우리' -> {'col': 9, 'fallback': '봉우리'} (J열 우선, 빈칸일 때 '봉우리')
+    """
+    if not val_str or not str(val_str).strip():
+        return None
+    s = str(val_str).strip()
+    
+    # '열알파벳 / 고정값' 또는 '열알파벳, 고정값' 형태인지 확인
+    m = re.match(r'^([A-Za-z]{1,2})\s*[/,]\s*(.+)$', s)
+    if m:
+        return {"col": col_to_num(m.group(1)), "fallback": m.group(2).strip()}
+    
+    # 순수 영문 1~2글자면 열 번호로 인식
+    if re.fullmatch(r'[A-Za-z]{1,2}', s):
+        return {"col": col_to_num(s), "fallback": ""}
+        
+    # 그 외(한글, 숫자 등)는 고정값으로 인식
+    return {"col": None, "fallback": s}
+
 # --- 구글 시트 상품명 사전 불러오기 ---
 @st.cache_data(ttl=60)
 def load_product_dict(url):
@@ -215,11 +239,23 @@ with tab1:
                                     continue
                                     
                                 c = m['cols'].get(field)
-                                if c is not None and c in row.index:
-                                    v = row[c]
-                                    row_data[field] = "" if pd.isna(v) else str(v).strip()
+                                
+                                # [수정] 주문자명, 주문자연락처 전용 처리 (열 우선 + 빈칸일 때 고정값 / 또는 고정값 단독)
+                                if field in ["주문자명", "주문자연락처"] and isinstance(c, dict):
+                                    col_idx = c.get("col")
+                                    fallback_val = c.get("fallback", "")
+                                    cell_val = ""
+                                    if col_idx is not None and col_idx in row.index:
+                                        v = row[col_idx]
+                                        cell_val = "" if pd.isna(v) else str(v).strip()
+                                    row_data[field] = cell_val if cell_val != "" else fallback_val
                                 else:
-                                    row_data[field] = ""
+                                    # 기존 방식 그대로 유지
+                                    if c is not None and isinstance(c, int) and c in row.index:
+                                        v = row[c]
+                                        row_data[field] = "" if pd.isna(v) else str(v).strip()
+                                    else:
+                                        row_data[field] = ""
                                     
                             row_data["취합업체"] = comp
                             
@@ -316,12 +352,10 @@ with tab1:
                     
                     st.success(f"✅ 총 {len(all_rows)}건의 데이터 취합이 완료되었습니다! (성공 파일 {len(success_files)}개)")
                     
-                    # --- [신규 기능] 취합 실패 파일 안내 세션 ---
                     if failed_files:
                         st.error(f"⚠️ **다음 {len(failed_files)}개 파일은 취합에서 제외되었거나 실패했습니다:**")
                         for f_name, reason in failed_files:
                             st.write(f"• ❌ **{f_name}** ➡️ *사유: {reason}*")
-                    # ---------------------------------------------
                     
                     if missing_products:
                         st.warning("⚠️ 아래 상품명들은 구글 시트에 등록되지 않아 변환되지 않았습니다. 시트에 추가해주세요.")
@@ -382,6 +416,7 @@ with tab2:
         start_row = st.number_input("데이터 시작 행 (숫자)", min_value=1, value=int(default_start_row), key=f"start_row_{selected_comp}")
         
         st.write("엑셀에서 데이터가 있는 열(A, B, C...) 알파벳을 입력하세요.")
+        st.caption("💡 **주문자명 / 주문자연락처**는 고정값 설정이 가능합니다: ① **고정값만 입력** (예: `봉우리`) ② **열 + 빈칸일 때 고정값** (예: `J / 봉우리` 또는 `K, 010-1234-5678`)")
         
         exclude_fields = ["취합업체", "번호", "보내는 주소", "업체명2"]
         fields = [f for f in st.session_state.settings["output_mapping"].keys() if f not in exclude_fields]
@@ -392,15 +427,33 @@ with tab2:
             curr_val = ""
             if selected_comp != "-- 신규 추가 --":
                 comp_data = st.session_state.settings["input_mappings"].get(selected_comp, {})
-                c_num = comp_data.get("cols", {}).get(f)
-                curr_val = num_to_col(c_num) if c_num is not None else ""
+                c_val = comp_data.get("cols", {}).get(f)
+                
+                # [수정] 저장된 형태에 맞게 입력창에 표시
+                if f in ["주문자명", "주문자연락처"] and isinstance(c_val, dict):
+                    col_part = num_to_col(c_val.get("col")) if c_val.get("col") is not None else ""
+                    fb_part = c_val.get("fallback", "")
+                    if col_part and fb_part:
+                        curr_val = f"{col_part} / {fb_part}"
+                    elif col_part:
+                        curr_val = col_part
+                    else:
+                        curr_val = fb_part
+                else:
+                    curr_val = num_to_col(c_val) if isinstance(c_val, int) else ""
             
             with edit_cols[i % 2]:
                 entries[f] = st.text_input(f, value=curr_val, key=f"in_{f}_{selected_comp}")
 
         if st.button("💾 업체 양식 저장"):
             if comp_name:
-                mapped_cols = {k: col_to_num(v) for k, v in entries.items()}
+                mapped_cols = {}
+                for k, v in entries.items():
+                    if k in ["주문자명", "주문자연락처"]:
+                        mapped_cols[k] = parse_orderer_input(v)
+                    else:
+                        mapped_cols[k] = col_to_num(v)
+                        
                 st.session_state.settings["input_mappings"][comp_name] = {"cols": mapped_cols, "시작행": start_row}
                 save_settings(st.session_state.settings)
                 st.success(f"[{comp_name}] 양식이 저장되었습니다.")
