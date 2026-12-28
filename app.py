@@ -795,16 +795,31 @@ with tab7:
             st.write("---")
             st.write("**업로드한 발주서별로 업체를 선택해 주세요.**")
 
+            st.write("**업로드한 발주서별로 업체를 선택해 주세요.** (송장 파일의 `쇼핑몰` 이름이 다를 때만 오른쪽 칸에 직접 입력)")
+
             file_configs = {}
             for vf in vendor_files:
-                c1, c2 = st.columns([6, 4])
+                c1, c2, c3 = st.columns([5, 2.5, 2.5])
                 with c1:
                     badge = " (.xls 자동변환)" if vf.name.lower().endswith(".xls") else ""
                     st.write(f"📄 {vf.name}{badge}")
                 with c2:
-                    sel_comp = st.selectbox("업체 선택", ["-- 선택 --"] + comp_list, key=f"t7_comp_{vf.name}", label_visibility="collapsed")
-                file_configs[vf.name] = (vf, sel_comp)
-
+                    sel_comp = st.selectbox(
+                        "업체 양식",
+                        ["-- 선택 --"] + comp_list,
+                        key=f"t7_comp_{vf.name}",
+                        label_visibility="collapsed"
+                    )
+                with c3:
+                    custom_mall = st.text_input(
+                        "쇼핑몰명 직접입력",
+                        value="",
+                        placeholder="다를 때만 입력 (예: 돌돌, 미다름1)",
+                        key=f"t7_custom_mall_{vf.name}",
+                        label_visibility="collapsed"
+                    )
+                file_configs[vf.name] = (vf, sel_comp, custom_mall.strip())
+            
             def norm_text(val):
                 if val is None or pd.isna(val):
                     return ""
@@ -816,8 +831,9 @@ with tab7:
                 converted_files = []
                 processed_count = 0
 
+                
                 with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-                    for fname, (vf, comp) in file_configs.items():
+                    for fname, (vf, comp, custom_mall) in file_configs.items():
                         if comp == "-- 선택 --":
                             check_rows.append({
                                 "파일명": fname, "행": "-", "상태": "제외",
@@ -825,8 +841,8 @@ with tab7:
                                 "발주서 수취인": "-", "송장 수하인": "-", "운송장번호": "-"
                             })
                             continue
-                        mall = comp
-
+                        mall = custom_mall if custom_mall else comp
+                 
                         m = st.session_state.settings["input_mappings"][comp]
                         start_row = int(m.get("시작행", 2))
                         name_col_0 = m["cols"].get("수취인명")
