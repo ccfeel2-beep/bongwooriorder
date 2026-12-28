@@ -136,14 +136,14 @@ def load_product_dict(url):
 # --- 메인 화면 탭 구성 ---
 st.title("🍎 봉우리 발주 취합 시스템 (Web Ver.)")
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
-    "📦 대량 취합 실행",  
+tab1, tab3, tab7, tab4, tab2, tab5, tab6 = st.tabs([
+    "📦 대량 취합 실행", 
     "🚚 송장 정돈 및 검수",
-    "🏷️ 업체별 송장 기입"
+    "🏷️ 업체별 송장 기입",
     "🔢 수량별 행 분리",
-    "⚙️ 거래처 양식 관리",
+    "⚙️ 거래처 양식 관리", 
     "🛠️ 최종 출력 양식 관리", 
-    "🔗 구글 시트 연동",
+    "🔗 구글 시트 연동"
 ])
 
 # ==========================================
@@ -408,9 +408,9 @@ with tab1:
                             st.write(f"• ❌ **{f_name}** ➡️ *사유: {reason}*")
 
 # ==========================================
-# 탭 5: 거래처 양식 관리
+# 탭 2: 거래처 양식 관리
 # ==========================================
-with tab5:
+with tab2:
     st.header("⚙ 거래처(입력) 양식 관리")
     col_list, col_edit = st.columns([1, 2])
     
@@ -516,9 +516,9 @@ with tab5:
                 st.warning("업체명을 입력해주세요.")
 
 # ==========================================
-# 탭 2: 송장 정돈 및 검수
+# 탭 3: 송장 정돈 및 검수
 # ==========================================
-with tab2:
+with tab3:
     st.header("🚚 송장 원본 정돈 및 연계비용 검수")
     st.write("송장 원본 엑셀을 업로드하면 필요한 열 추출/정렬 및 연계비용 강조 파일로 자동 변환합니다.")
 
@@ -724,9 +724,9 @@ with tab4:
                     st.error(f"서식 보존 행 분리 처리 중 오류가 발생했습니다: {e}")
 
 # ==========================================
-# 탭 6: 최종 출력 양식 관리
+# 탭 5: 최종 출력 양식 관리
 # ==========================================
-with tab6:
+with tab5:
     st.header("🛠️ 최종 출력 양식 관리 (도착지 열 설정)")
     st.write("최종적으로 만들어질 엑셀 파일에서 각 데이터가 어느 열(A, B, C...)에 들어갈지 설정합니다.")
     
@@ -750,9 +750,9 @@ with tab6:
         st.success("최종 출력 양식 및 고정값이 업데이트되었습니다!")
 
 # ==========================================
-# 탭 7: 구글 시트 연동 설정
+# 탭 6: 구글 시트 연동 설정
 # ==========================================
-with tab7:
+with tab6:
     st.header("🔗 상품명 변환용 구글 시트 연결")
     st.info("구글 시트에서 [파일] -> [공유] -> [웹에 게시]를 누르고 'CSV' 형식으로 게시한 링크를 아래에 붙여넣어 주세요.")
     
@@ -767,9 +767,9 @@ with tab7:
                 st.dataframe(pd.DataFrame(list(dict_test.items()), columns=["원본 상품명", "변환될 상품명"]))
 
 # ==========================================
-# 탭 3: 업체별 송장 기입 (상품코드 순 + 수하인/주소 교차 검토 + .xls 자동 변환)
+# 탭 7: 업체별 송장 기입 (상품코드 순 + 수하인/주소 교차 검토 + .xls 자동 변환)
 # ==========================================
-with tab3:
+with tab7:
     st.header("🏷️ 업체별 발주서 송장 자동 기입")
     st.write("정돈된 송장 파일의 [업체명(쇼핑몰) + 상품코드 오름차순] 순서대로 원본 발주서에 택배사와 운송장번호를 넣고, 수하인명과 건수로 자동 검토합니다.")
 
@@ -791,10 +791,9 @@ with tab3:
             inv_df["쇼핑몰_정리"] = inv_df["쇼핑몰"].fillna("").astype(str).str.strip()
 
             comp_list = sorted(list(st.session_state.settings["input_mappings"].keys()))
-            mall_list = sorted(inv_df["쇼핑몰_정리"].unique().tolist())
 
             st.write("---")
-            st.write("**업로드한 발주서별로 [거래처 양식]과 [송장 파일 내 쇼핑몰명]을 선택해 주세요.**")
+            st.write("**업로드한 발주서별로 업체를 선택해 주세요.**")
 
             file_configs = {}
             for vf in vendor_files:
@@ -810,16 +809,6 @@ with tab3:
                 if val is None or pd.isna(val):
                     return ""
                 return re.sub(r"\s+", "", str(val)).lower()
-
-            def check_addr_match(vendor_addr, inv_addr):
-                va = norm_text(vendor_addr)
-                ia = norm_text(inv_addr)
-                if not va or not ia:
-                    return True
-                tokens = [t for t in str(inv_addr).split() if len(t) >= 2]
-                if len(tokens) >= 2:
-                    return all(t in str(vendor_addr) for t in tokens[:2])
-                return ia[:4] in va or va[:4] in ia
 
             if st.button("🚀 송장 기입 및 교차 검토 실행", type="primary", use_container_width=True, key="tab7_run_btn"):
                 zip_buffer = BytesIO()
@@ -841,7 +830,6 @@ with tab3:
                         m = st.session_state.settings["input_mappings"][comp]
                         start_row = int(m.get("시작행", 2))
                         name_col_0 = m["cols"].get("수취인명")
-                        addr_col_0 = m["cols"].get("수취인주소")
                         qty_col_0 = m["cols"].get("수량")
                         courier_col_0 = m.get("택배사열")
                         inv_col_0 = m.get("운송장열")
@@ -912,7 +900,6 @@ with tab3:
                             i_cell.value = waybill_str
                             i_cell.number_format = "@"
 
-                            v_addr = ws.cell(row=r, column=addr_col_0 + 1).value if addr_col_0 is not None else ""
                             first_inv_row = slice_df.iloc[0]
                             inv_name = str(first_inv_row.get("수하인명", "")).strip()
 
@@ -954,7 +941,7 @@ with tab3:
                         st.warning(f"교차 검토 결과 확인이 필요한 항목이 {len(check_rows)}건 있습니다. 아래 표를 확인해 주세요.")
                         st.dataframe(pd.DataFrame(check_rows), use_container_width=True)
                     else:
-                        st.info("모든 파일의 수하인명, 주소, 건수가 일치합니다.")
+                        st.info("모든 파일의 수하인명과 건수가 일치합니다.")
 
                     st.download_button(
                         label="💾 완료된 송장 발주서 전체 ZIP 다운로드",
