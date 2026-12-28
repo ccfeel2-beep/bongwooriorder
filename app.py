@@ -10,6 +10,7 @@ import openpyxl
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
 from copy import copy
+import zipfile
 
 st.set_page_config(page_title="봉우리 발주 취합 시스템", layout="wide")
 
@@ -26,7 +27,8 @@ def load_settings():
             "번호": "N", "보내는 주소": "O", "업체명2": "P"
         },
         "fixed_values": {
-            "sender_address": "경기 남양주시 화도읍 답내리 220-2(디더블유대)"
+            "sender_address": "경기 남양주시 화도읍 답내리 220-2(디더블유대)",
+            "courier_name": "롯데택배"
         },
         "google_sheet_url": ""
     }
@@ -39,6 +41,8 @@ def load_settings():
                     data.setdefault("output_mapping", {})[k] = v
             if "fixed_values" not in data:
                 data["fixed_values"] = default_settings["fixed_values"]
+            elif "courier_name" not in data["fixed_values"]:
+                data["fixed_values"]["courier_name"] = "롯데택배"
             return data
     return default_settings
 
@@ -93,6 +97,31 @@ def parse_orderer_input(val_str):
     # 그 외(한글, 숫자 등)는 고정값으로 인식
     return {"col": None, "fallback": s}
 
+
+# --- [신규] .xlsx / .xls(.xls 자동 변환 포함) 워크북 로드 함수 ---
+def load_workbook_any(uploaded_file):
+    """
+    업로드된 엑셀 파일(.xlsx 또는 .xls)을 openpyxl Workbook으로 반환합니다.
+    - .xlsx: 원본 서식 그대로 load_workbook
+    - .xls: xlrd로 데이터(및 가능하면 기본값)를 읽어 새 openpyxl Workbook으로 자동 변환
+    """
+    filename = uploaded_file.name.lower()
+    uploaded_file.seek(0)
+    if filename.endswith('.xls'):
+        df_raw = pd.read_excel(uploaded_file, header=None, engine='xlrd', dtype=object)
+        wb = Workbook()
+        ws = wb.active
+        for r_idx, row in enumerate(df_raw.itertuples(index=False), start=1):
+            for c_idx, val in enumerate(row, start=1):
+                if pd.isna(val):
+                    ws.cell(row=r_idx, column=c_idx, value=None)
+                else:
+                    ws.cell(row=r_idx, column=c_idx, value=val)
+        return wb, True  # (workbook, converted_from_xls)
+    else:
+        wb = openpyxl.load_workbook(uploaded_file, data_only=False)
+        return wb, False
+
 # --- 구글 시트 상품명 사전 불러오기 ---
 @st.cache_data(ttl=60)
 def load_product_dict(url):
@@ -107,13 +136,14 @@ def load_product_dict(url):
 # --- 메인 화면 탭 구성 ---
 st.title("🍎 봉우리 발주 취합 시스템 (Web Ver.)")
 
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
     "📦 대량 취합 실행", 
     "⚙️ 거래처 양식 관리", 
     "🚚 송장 정돈 및 검수",
     "🔢 수량별 행 분리",
     "🛠️ 최종 출력 양식 관리", 
-    "🔗 구글 시트 연동"
+    "🔗 구글 시트 연동",
+    "🏷️ 업체별 송장 기입"
 ])
 
 # ==========================================
@@ -445,6 +475,25 @@ with tab2:
             with edit_cols[i % 2]:
                 entries[f] = st.text_input(f, value=curr_val, key=f"in_{f}_{selected_comp}")
 
+        st.write("---")
+        st.write("**송장 기입용 열 설정 (탭 7에서 사용)**")
+        st.caption("발주서에 택배사 입력 칸이 없으면 비워 두세요. (택배사 문구는 탭 5의 고정값 사용)")
+
+        curr_courier_col = ""
+        curr_invoice_col = ""
+        if selected_comp != "-- 신규 추가 --":
+            comp_data = st.session_state.settings["input_mappings"].get(selected_comp, {})
+            if isinstance(comp_data.get("택배사열"), int):
+                curr_courier_col = num_to_col(comp_data.get("택배사열"))
+            if isinstance(comp_data.get("운송장열"), int):
+                curr_invoice_col = num_to_col(comp_data.get("운송장열"))
+
+        inv_col1, inv_col2 = st.columns(2)
+        with inv_col1:
+            courier_col_input = st.text_input("택배사 열 (없으면 빈칸)", value=curr_courier_col, key=f"courier_col_{selected_comp}")
+        with inv_col2:
+            invoice_col_input = st.text_input("운송장번호 열", value=curr_invoice_col, key=f"invoice_col_{selected_comp}")
+
         if st.button("💾 업체 양식 저장"):
             if comp_name:
                 mapped_cols = {}
@@ -454,7 +503,12 @@ with tab2:
                     else:
                         mapped_cols[k] = col_to_num(v)
                         
-                st.session_state.settings["input_mappings"][comp_name] = {"cols": mapped_cols, "시작행": start_row}
+                st.session_state.settings["input_mappings"][comp_name] = {
+                    "cols": mapped_cols,
+                    "시작행": start_row,
+                    "택배사열": col_to_num(courier_col_input),
+                    "운송장열": col_to_num(invoice_col_input)
+                }
                 save_settings(st.session_state.settings)
                 st.success(f"[{comp_name}] 양식이 저장되었습니다.")
                 st.rerun()
@@ -685,11 +739,13 @@ with tab5:
             
     st.write("---")
     st.subheader("📌 텍스트 고정값 설정")
-    new_sender_address = st.text_input("보내는 주소에 들어갈 문구", value=st.session_state.settings["fixed_values"]["sender_address"])
+    new_sender_address = st.text_input("보내는 주소에 들어갈 문구", value=st.session_state.settings["fixed_values"].get("sender_address", ""))
+    new_courier_name = st.text_input("공통 택배사 이름 (송장 기입 시 사용)", value=st.session_state.settings["fixed_values"].get("courier_name", "롯데택배"))
             
     if st.button("💾 최종 양식 저장"):
         st.session_state.settings["output_mapping"] = new_output
         st.session_state.settings["fixed_values"]["sender_address"] = new_sender_address
+        st.session_state.settings["fixed_values"]["courier_name"] = new_courier_name
         save_settings(st.session_state.settings)
         st.success("최종 출력 양식 및 고정값이 업데이트되었습니다!")
 
@@ -709,3 +765,216 @@ with tab6:
             st.success(f"연결 성공! 총 {len(dict_test)}개의 상품명 변환 규칙을 불러왔습니다.")
             with st.expander("등록된 상품명 미리보기"):
                 st.dataframe(pd.DataFrame(list(dict_test.items()), columns=["원본 상품명", "변환될 상품명"]))
+
+# ==========================================
+# 탭 7: 업체별 송장 기입 (상품코드 순 + 수하인/주소 교차 검토 + .xls 자동 변환)
+# ==========================================
+with tab7:
+    st.header("🏷️ 업체별 발주서 송장 자동 기입")
+    st.write("정돈된 송장 파일의 [업체명(쇼핑몰) + 상품코드 오름차순] 순서대로 원본 발주서에 택배사와 운송장번호를 넣고, 수하인명과 주소로 자동 검토합니다.")
+
+    courier_fixed_val = st.session_state.settings.get("fixed_values", {}).get("courier_name", "롯데택배")
+    st.info(f"현재 적용될 공통 택배사 고정값: **{courier_fixed_val}** (탭 5에서 변경 가능)")
+
+    inv_summary_file = st.file_uploader("1. 정돈된 송장 엑셀 파일 업로드 (1개)", type=["xlsx", "xls"], key="tab7_summary_file")
+    vendor_files = st.file_uploader("2. 오늘 받은 업체별 원본 발주서 업로드 (여러 개 가능, .xls 자동 변환 지원)", type=["xlsx", "xls"], accept_multiple_files=True, key="tab7_vendor_files")
+
+    if inv_summary_file and vendor_files:
+        try:
+            inv_df = pd.read_excel(inv_summary_file, dtype=str)
+            required_cols = {"운송장번호", "상품코드", "쇼핑몰", "수하인명"}
+            if not required_cols.issubset(set(inv_df.columns)):
+                st.error(f"정돈된 송장 파일에 필수 열({', '.join(required_cols)})이 없습니다.")
+                st.stop()
+
+            inv_df["상품코드_정렬"] = pd.to_numeric(inv_df["상품코드"], errors="coerce")
+            inv_df["쇼핑몰_정리"] = inv_df["쇼핑몰"].fillna("").astype(str).str.strip()
+
+            comp_list = sorted(list(st.session_state.settings["input_mappings"].keys()))
+            mall_list = sorted(inv_df["쇼핑몰_정리"].unique().tolist())
+
+            st.write("---")
+            st.write("**업로드한 발주서별로 [거래처 양식]과 [송장 파일 내 쇼핑몰명]을 선택해 주세요.**")
+
+            file_configs = {}
+            for vf in vendor_files:
+                c1, c2, c3 = st.columns([4, 2.5, 2.5])
+                with c1:
+                    badge = " (.xls 자동변환)" if vf.name.lower().endswith(".xls") else ""
+                    st.write(f"📄 {vf.name}{badge}")
+                with c2:
+                    sel_comp = st.selectbox("거래처 양식", ["-- 선택 --"] + comp_list, key=f"t7_comp_{vf.name}")
+                with c3:
+                    default_idx = 0
+                    if sel_comp in mall_list:
+                        default_idx = mall_list.index(sel_comp) + 1
+                    sel_mall = st.selectbox("송장 파일 쇼핑몰명", ["-- 선택 --"] + mall_list, index=default_idx, key=f"t7_mall_{vf.name}")
+                file_configs[vf.name] = (vf, sel_comp, sel_mall)
+
+            def norm_text(val):
+                if val is None or pd.isna(val):
+                    return ""
+                return re.sub(r"\s+", "", str(val)).lower()
+
+            def check_addr_match(vendor_addr, inv_addr):
+                va = norm_text(vendor_addr)
+                ia = norm_text(inv_addr)
+                if not va or not ia:
+                    return True
+                tokens = [t for t in str(inv_addr).split() if len(t) >= 2]
+                if len(tokens) >= 2:
+                    return all(t in str(vendor_addr) for t in tokens[:2])
+                return ia[:4] in va or va[:4] in ia
+
+            if st.button("🚀 송장 기입 및 교차 검토 실행", type="primary", use_container_width=True, key="tab7_run_btn"):
+                zip_buffer = BytesIO()
+                check_rows = []
+                converted_files = []
+                processed_count = 0
+
+                with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+                    for fname, (vf, comp, mall) in file_configs.items():
+                        if comp == "-- 선택 --" or mall == "-- 선택 --":
+                            check_rows.append({
+                                "파일명": fname, "행": "-", "상태": "제외",
+                                "사유": "거래처 양식 또는 쇼핑몰명 미선택",
+                                "발주서 수취인": "-", "송장 수하인": "-", "운송장번호": "-"
+                            })
+                            continue
+
+                        m = st.session_state.settings["input_mappings"][comp]
+                        start_row = int(m.get("시작행", 2))
+                        name_col_0 = m["cols"].get("수취인명")
+                        addr_col_0 = m["cols"].get("수취인주소")
+                        qty_col_0 = m["cols"].get("수량")
+                        courier_col_0 = m.get("택배사열")
+                        inv_col_0 = m.get("운송장열")
+
+                        if inv_col_0 is None:
+                            check_rows.append({
+                                "파일명": fname, "행": "-", "상태": "오류",
+                                "사유": f"[{comp}] 양식에 '운송장번호 열'이 설정되지 않음 (탭 2 확인)",
+                                "발주서 수취인": "-", "송장 수하인": "-", "운송장번호": "-"
+                            })
+                            continue
+
+                        target_inv = inv_df[inv_df["쇼핑몰_정리"] == mall].sort_values(
+                            by=["상품코드_정렬", "상품코드"], ascending=True
+                        ).reset_index(drop=True)
+
+                        try:
+                            wb, was_xls = load_workbook_any(vf)
+                            if was_xls:
+                                converted_files.append(fname)
+                        except Exception as load_err:
+                            check_rows.append({
+                                "파일명": fname, "행": "-", "상태": "파일오류",
+                                "사유": f"엑셀 읽기/변환 실패: {load_err}",
+                                "발주서 수취인": "-", "송장 수하인": "-", "운송장번호": "-"
+                            })
+                            continue
+
+                        ws = wb.active
+
+                        inv_ptr = 0
+                        total_inv = len(target_inv)
+
+                        for r in range(start_row, ws.max_row + 1):
+                            if name_col_0 is None:
+                                break
+                            v_name = ws.cell(row=r, column=name_col_0 + 1).value
+                            if v_name is None or str(v_name).strip() == "":
+                                continue
+
+                            qty = 1
+                            if qty_col_0 is not None:
+                                q_val = ws.cell(row=r, column=qty_col_0 + 1).value
+                                try:
+                                    qty = max(1, int(float(q_val)))
+                                except Exception:
+                                    qty = 1
+
+                            if inv_ptr >= total_inv:
+                                check_rows.append({
+                                    "파일명": fname, "행": r, "상태": "건수부족",
+                                    "사유": "송장 파일의 해당 업체 건수가 부족함",
+                                    "발주서 수취인": str(v_name).strip(), "송장 수하인": "-", "운송장번호": "-"
+                                })
+                                continue
+
+                            slice_df = target_inv.iloc[inv_ptr : inv_ptr + qty]
+                            inv_ptr += len(slice_df)
+
+                            waybills = [str(w).strip() for w in slice_df["운송장번호"].fillna("").tolist() if str(w).strip()]
+                            waybill_str = ", ".join(waybills)
+
+                            if courier_col_0 is not None:
+                                c_cell = ws.cell(row=r, column=courier_col_0 + 1)
+                                c_cell.value = courier_fixed_val
+
+                            i_cell = ws.cell(row=r, column=inv_col_0 + 1)
+                            i_cell.value = waybill_str
+                            i_cell.number_format = "@"
+
+                            v_addr = ws.cell(row=r, column=addr_col_0 + 1).value if addr_col_0 is not None else ""
+                            first_inv_row = slice_df.iloc[0]
+                            inv_name = str(first_inv_row.get("수하인명", "")).strip()
+                            inv_addr = str(first_inv_row.get("수하인기본주소", "")).strip()
+
+                            name_ok = norm_text(v_name) == norm_text(inv_name)
+                            addr_ok = check_addr_match(v_addr, inv_addr)
+                            qty_ok = len(slice_df) == qty
+
+                            if not (name_ok and addr_ok and qty_ok):
+                                reasons = []
+                                if not name_ok:
+                                    reasons.append("수취인명 불일치")
+                                if not addr_ok:
+                                    reasons.append("주소 불일치 의심")
+                                if not qty_ok:
+                                    reasons.append(f"수량 부족({len(slice_df)}/{qty})")
+                                check_rows.append({
+                                    "파일명": fname, "행": r, "상태": "검토필요",
+                                    "사유": ", ".join(reasons),
+                                    "발주서 수취인": str(v_name).strip(),
+                                    "송장 수하인": inv_name,
+                                    "운송장번호": waybill_str
+                                })
+
+                        if inv_ptr < total_inv:
+                            check_rows.append({
+                                "파일명": fname, "행": "-", "상태": "송장남음",
+                                "사유": f"송장 파일에 미사용 송장 {total_inv - inv_ptr}건 남음",
+                                "발주서 수취인": "-", "송장 수하인": "-", "운송장번호": "-"
+                            })
+
+                        out_io = BytesIO()
+                        wb.save(out_io)
+                        base_name = os.path.splitext(fname)[0]
+                        zf.writestr(f"{base_name}-송장.xlsx", out_io.getvalue())
+                        processed_count += 1
+
+                if processed_count > 0:
+                    st.success(f"총 {processed_count}개 파일에 송장 기입이 완료되었습니다.")
+                    if converted_files:
+                        st.info(f".xls 파일 자동 변환 완료(.xlsx로 저장됨): {', '.join(converted_files)}")
+                    if check_rows:
+                        st.warning(f"교차 검토 결과 확인이 필요한 항목이 {len(check_rows)}건 있습니다. 아래 표를 확인해 주세요.")
+                        st.dataframe(pd.DataFrame(check_rows), use_container_width=True)
+                    else:
+                        st.info("모든 파일의 수하인명, 주소, 건수가 일치합니다.")
+
+                    st.download_button(
+                        label="💾 완료된 송장 발주서 전체 ZIP 다운로드",
+                        data=zip_buffer.getvalue(),
+                        file_name="업체별_송장기입완료.zip",
+                        mime="application/zip",
+                        type="primary"
+                    )
+                else:
+                    st.error("처리된 파일이 없습니다. 아래 오류 사유를 확인해 주세요.")
+                    if check_rows:
+                        st.dataframe(pd.DataFrame(check_rows), use_container_width=True)
+
+        except Exception as e:
+            st.error(f"송장 기입 처리 중 오류가 발생했습니다: {e}")
