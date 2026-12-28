@@ -793,8 +793,7 @@ with tab7:
             comp_list = sorted(list(st.session_state.settings["input_mappings"].keys()))
 
             st.write("---")
-            st.write("**업로드한 발주서별로 업체를 선택해 주세요.**")
-
+            
             st.write("**업로드한 발주서별로 업체를 선택해 주세요.** (송장 파일의 `쇼핑몰` 이름이 다를 때만 오른쪽 칸에 직접 입력)")
 
             file_configs = {}
