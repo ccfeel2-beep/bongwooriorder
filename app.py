@@ -771,7 +771,7 @@ with tab6:
 # ==========================================
 with tab7:
     st.header("🏷️ 업체별 발주서 송장 자동 기입")
-    st.write("정돈된 송장 파일의 [업체명(쇼핑몰) + 상품코드 오름차순] 순서대로 원본 발주서에 택배사와 운송장번호를 넣고, 수하인명과 주소로 자동 검토합니다.")
+    st.write("정돈된 송장 파일의 [업체명(쇼핑몰) + 상품코드 오름차순] 순서대로 원본 발주서에 택배사와 운송장번호를 넣고, 수하인명과 건수로 자동 검토합니다.")
 
     courier_fixed_val = st.session_state.settings.get("fixed_values", {}).get("courier_name", "롯데택배")
     st.info(f"현재 적용될 공통 택배사 고정값: **{courier_fixed_val}** (탭 5에서 변경 가능)")
@@ -915,18 +915,14 @@ with tab7:
                             v_addr = ws.cell(row=r, column=addr_col_0 + 1).value if addr_col_0 is not None else ""
                             first_inv_row = slice_df.iloc[0]
                             inv_name = str(first_inv_row.get("수하인명", "")).strip()
-                            inv_addr = str(first_inv_row.get("수하인기본주소", "")).strip()
 
                             name_ok = norm_text(v_name) == norm_text(inv_name)
-                            addr_ok = check_addr_match(v_addr, inv_addr)
                             qty_ok = len(slice_df) == qty
 
                             if not (name_ok and addr_ok and qty_ok):
                                 reasons = []
                                 if not name_ok:
                                     reasons.append("수취인명 불일치")
-                                if not addr_ok:
-                                    reasons.append("주소 불일치 의심")
                                 if not qty_ok:
                                     reasons.append(f"수량 부족({len(slice_df)}/{qty})")
                                 check_rows.append({
