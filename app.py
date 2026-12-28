@@ -919,7 +919,7 @@ with tab7:
                             name_ok = norm_text(v_name) == norm_text(inv_name)
                             qty_ok = len(slice_df) == qty
 
-                            if not (name_ok and addr_ok and qty_ok):
+                            if not (name_ok and qty_ok):
                                 reasons = []
                                 if not name_ok:
                                     reasons.append("수취인명 불일치")
