@@ -798,18 +798,13 @@ with tab7:
 
             file_configs = {}
             for vf in vendor_files:
-                c1, c2, c3 = st.columns([4, 2.5, 2.5])
+                c1, c2 = st.columns([6, 4])
                 with c1:
                     badge = " (.xls 자동변환)" if vf.name.lower().endswith(".xls") else ""
                     st.write(f"📄 {vf.name}{badge}")
                 with c2:
-                    sel_comp = st.selectbox("거래처 양식", ["-- 선택 --"] + comp_list, key=f"t7_comp_{vf.name}")
-                with c3:
-                    default_idx = 0
-                    if sel_comp in mall_list:
-                        default_idx = mall_list.index(sel_comp) + 1
-                    sel_mall = st.selectbox("송장 파일 쇼핑몰명", ["-- 선택 --"] + mall_list, index=default_idx, key=f"t7_mall_{vf.name}")
-                file_configs[vf.name] = (vf, sel_comp, sel_mall)
+                    sel_comp = st.selectbox("업체 선택", ["-- 선택 --"] + comp_list, key=f"t7_comp_{vf.name}", label_visibility="collapsed")
+                file_configs[vf.name] = (vf, sel_comp)
 
             def norm_text(val):
                 if val is None or pd.isna(val):
@@ -833,14 +828,15 @@ with tab7:
                 processed_count = 0
 
                 with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-                    for fname, (vf, comp, mall) in file_configs.items():
-                        if comp == "-- 선택 --" or mall == "-- 선택 --":
+                    for fname, (vf, comp) in file_configs.items():
+                        if comp == "-- 선택 --":
                             check_rows.append({
                                 "파일명": fname, "행": "-", "상태": "제외",
-                                "사유": "거래처 양식 또는 쇼핑몰명 미선택",
+                                "사유": "업체 미선택",
                                 "발주서 수취인": "-", "송장 수하인": "-", "운송장번호": "-"
                             })
                             continue
+                        mall = comp
 
                         m = st.session_state.settings["input_mappings"][comp]
                         start_row = int(m.get("시작행", 2))
