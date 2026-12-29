@@ -476,7 +476,7 @@ with tab2:
                 entries[f] = st.text_input(f, value=curr_val, key=f"in_{f}_{selected_comp}")
 
         st.write("---")
-        st.write("**송장 기입용 열 설정 (탭 7에서 사용)**")
+        st.write("**송장 기입용 열 설정 (탭 3에서 사용)**")
         st.caption("발주서에 택배사 입력 칸이 없으면 비워 두세요. (택배사 문구는 탭 5의 고정값 사용)")
 
         curr_courier_col = ""
@@ -774,7 +774,7 @@ with tab7:
     st.write("정돈된 송장 파일의 [업체명(쇼핑몰) + 상품코드 오름차순] 순서대로 원본 발주서에 택배사와 운송장번호를 넣고, 수하인명과 건수로 자동 검토합니다.")
 
     courier_fixed_val = st.session_state.settings.get("fixed_values", {}).get("courier_name", "롯데택배")
-    st.info(f"현재 적용될 공통 택배사 고정값: **{courier_fixed_val}** (탭 5에서 변경 가능)")
+    st.info(f"현재 적용될 공통 택배사 고정값: **{courier_fixed_val}** (탭 6에서 변경 가능)")
 
     inv_summary_file = st.file_uploader("1. 정돈된 송장 엑셀 파일 업로드 (1개)", type=["xlsx", "xls"], key="tab7_summary_file")
     vendor_files = st.file_uploader("2. 오늘 받은 업체별 원본 발주서 업로드 (여러 개 가능, .xls 자동 변환 지원)", type=["xlsx", "xls"], accept_multiple_files=True, key="tab7_vendor_files")
