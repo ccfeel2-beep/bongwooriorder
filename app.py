@@ -477,7 +477,7 @@ with tab2:
 
         st.write("---")
         st.write("**송장 기입용 열 설정 (탭 3에서 사용)**")
-        st.caption("발주서에 택배사 입력 칸이 없으면 비워 두세요. (택배사 문구는 탭 5의 고정값 사용)")
+        st.caption("발주서에 택배사 입력 칸이 없으면 비워 두세요. (택배사 문구는 탭 6의 고정값 사용)")
 
         curr_courier_col = ""
         curr_invoice_col = ""
@@ -793,7 +793,6 @@ with tab7:
             comp_list = sorted(list(st.session_state.settings["input_mappings"].keys()))
 
             st.write("---")
-            
             st.write("**업로드한 발주서별로 업체를 선택해 주세요.** (송장 파일의 `쇼핑몰` 이름이 다를 때만 오른쪽 칸에 직접 입력)")
 
             file_configs = {}
@@ -818,7 +817,7 @@ with tab7:
                         label_visibility="collapsed"
                     )
                 file_configs[vf.name] = (vf, sel_comp, custom_mall.strip())
-            
+
             def norm_text(val):
                 if val is None or pd.isna(val):
                     return ""
@@ -828,9 +827,9 @@ with tab7:
                 zip_buffer = BytesIO()
                 check_rows = []
                 converted_files = []
+                result_files = []
                 processed_count = 0
 
-                
                 with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
                     for fname, (vf, comp, custom_mall) in file_configs.items():
                         if comp == "-- 선택 --":
@@ -841,7 +840,7 @@ with tab7:
                             })
                             continue
                         mall = custom_mall if custom_mall else comp
-                 
+
                         m = st.session_state.settings["input_mappings"][comp]
                         start_row = int(m.get("시작행", 2))
                         name_col_0 = m["cols"].get("수취인명")
@@ -852,7 +851,7 @@ with tab7:
                         if inv_col_0 is None:
                             check_rows.append({
                                 "파일명": fname, "행": "-", "상태": "오류",
-                                "사유": f"[{comp}] 양식에 '운송장번호 열'이 설정되지 않음 (탭 2 확인)",
+                                "사유": f"[{comp}] 양식에 '운송장번호 열'이 설정되지 않음 (탭 5 확인)",
                                 "발주서 수취인": "-", "송장 수하인": "-", "운송장번호": "-"
                             })
                             continue
@@ -944,31 +943,57 @@ with tab7:
 
                         out_io = BytesIO()
                         wb.save(out_io)
+                        file_bytes = out_io.getvalue()
                         base_name = os.path.splitext(fname)[0]
-                        zf.writestr(f"{base_name}-송장.xlsx", out_io.getvalue())
+                        out_filename = f"{base_name}-송장.xlsx"
+                        zf.writestr(out_filename, file_bytes)
+                        result_files.append((out_filename, file_bytes))
                         processed_count += 1
 
-                if processed_count > 0:
-                    st.success(f"총 {processed_count}개 파일에 송장 기입이 완료되었습니다.")
-                    if converted_files:
-                        st.info(f".xls 파일 자동 변환 완료(.xlsx로 저장됨): {', '.join(converted_files)}")
-                    if check_rows:
-                        st.warning(f"교차 검토 결과 확인이 필요한 항목이 {len(check_rows)}건 있습니다. 아래 표를 확인해 주세요.")
-                        st.dataframe(pd.DataFrame(check_rows), use_container_width=True)
+                st.session_state.tab7_results = {
+                    "processed_count": processed_count,
+                    "converted_files": converted_files,
+                    "check_rows": check_rows,
+                    "zip_bytes": zip_buffer.getvalue(),
+                    "result_files": result_files,
+                }
+
+            if "tab7_results" in st.session_state:
+                res = st.session_state.tab7_results
+                if res["processed_count"] > 0:
+                    st.write("---")
+                    st.success(f"총 {res['processed_count']}개 파일에 송장 기입이 완료되었습니다.")
+                    if res["converted_files"]:
+                        st.info(f".xls 파일 자동 변환 완료(.xlsx로 저장됨): {', '.join(res['converted_files'])}")
+                    if res["check_rows"]:
+                        st.warning(f"교차 검토 결과 확인이 필요한 항목이 {len(res['check_rows'])}건 있습니다. 아래 표를 확인해 주세요.")
+                        st.dataframe(pd.DataFrame(res["check_rows"]), use_container_width=True)
                     else:
                         st.info("모든 파일의 수하인명과 건수가 일치합니다.")
 
                     st.download_button(
                         label="💾 완료된 송장 발주서 전체 ZIP 다운로드",
-                        data=zip_buffer.getvalue(),
+                        data=res["zip_bytes"],
                         file_name="업체별_송장기입완료.zip",
                         mime="application/zip",
-                        type="primary"
+                        type="primary",
+                        use_container_width=True,
+                        key="tab7_zip_download"
                     )
+
+                    st.write("**📄 개별 파일 다운로드**")
+                    for idx, (out_fname, f_bytes) in enumerate(res["result_files"]):
+                        st.download_button(
+                            label=f"📥 {out_fname}",
+                            data=f_bytes,
+                            file_name=out_fname,
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            key=f"tab7_single_dl_{idx}"
+                        )
                 else:
                     st.error("처리된 파일이 없습니다. 아래 오류 사유를 확인해 주세요.")
-                    if check_rows:
-                        st.dataframe(pd.DataFrame(check_rows), use_container_width=True)
+                    if res["check_rows"]:
+                        st.dataframe(pd.DataFrame(res["check_rows"]), use_container_width=True)
 
         except Exception as e:
             st.error(f"송장 기입 처리 중 오류가 발생했습니다: {e}")
